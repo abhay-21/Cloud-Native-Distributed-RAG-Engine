@@ -1,0 +1,3 @@
+# Exclude LaTeX report files from GitHub Linguist language statistics
+*.tex linguist-detectable=false
+report/** linguist-documentation

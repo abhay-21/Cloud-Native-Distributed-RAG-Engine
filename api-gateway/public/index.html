@@ -352,6 +352,23 @@
     .toast.show { transform: translateY(0); opacity: 1; }
     .toast-title { font-weight: 600; margin-bottom: 4px; }
     .toast-msg { font-size: 12px; color: var(--text-muted); }
+
+    /* Observability Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 9998;
+      background: rgba(5,8,18,0.78); backdrop-filter: blur(8px);
+      display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%; max-width: 780px; max-height: 88vh; overflow-y: auto;
+      background: var(--bg-card); border: 1px solid var(--border-bright);
+      border-radius: var(--radius); padding: 24px; box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+    }
+    .obs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 16px 0; }
+    .obs-box { background: rgba(0,0,0,0.28); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; }
+    .obs-val { font-size: 22px; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+    .obs-lbl { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -371,7 +388,7 @@
       <a class="header-link" href="#query-section">Query</a>
       <a class="header-link" href="#analytics-section">Analytics</a>
       <a class="header-link" href="http://localhost:3001" target="_blank" id="grafanaLink">Grafana 📊</a>
-      <a class="header-link" href="http://localhost:9090" target="_blank">Prometheus 🔥</a>
+      <a class="header-link" href="http://localhost:9090" target="_blank" id="promLink">Prometheus 🔥</a>
     </div>
   </div>
 </header>
@@ -599,8 +616,8 @@
       <div class="output-area" id="spikeOutput" style="margin-top:16px;"></div>
 
       <div style="margin-top:16px;padding:12px;background:rgba(245,158,11,0.06);border:1px solid rgba(245,158,11,0.2);border-radius:var(--radius-sm);">
-        <div style="font-size:11px;font-weight:600;color:var(--accent-orange);margin-bottom:6px;">📊 Watch Grafana Live</div>
-        <div style="font-size:11px;color:var(--text-muted);">After spike: <a href="http://localhost:3001" target="_blank" style="color:var(--accent-blue)">localhost:3001</a> — Redis Queue Depth panel should spike &gt; 50 (HPA trigger threshold)</div>
+        <div style="font-size:11px;font-weight:600;color:var(--accent-orange);margin-bottom:6px;">📊 Watch Live Metrics</div>
+        <div style="font-size:11px;color:var(--text-muted);" id="spikeMonitorHint">After spike: <a href="http://localhost:3001" target="_blank" id="spikeGrafanaLink" style="color:var(--accent-blue)">Open Grafana / Live Metrics</a> — Redis Queue Depth &amp; counters should spike</div>
       </div>
     </div>
 
@@ -659,6 +676,30 @@
   </div>
 </div>
 
+<!-- OBSERVABILITY MODAL (Online Metrics Viewer) -->
+<div class="modal-backdrop" id="obsModal" onclick="if(event.target===this)closeObsModal()">
+  <div class="modal-card">
+    <div class="card-header" style="margin-bottom:8px;">
+      <div class="card-title">
+        <div class="card-icon icon-purple">📊</div>
+        Live Observability (Prometheus Metrics)
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn btn-ghost btn-sm" onclick="loadObservability()">🔄 Refresh</button>
+        <button class="btn btn-ghost btn-sm" onclick="closeObsModal()">✕ Close</button>
+      </div>
+    </div>
+    <p style="font-size:12px;color:var(--text-muted);line-height:1.5;">
+      Live telemetry scraped directly from the deployed <code>api-gateway</code> and <code>ml-worker</code> <code>/metrics</code> endpoints (full Grafana UI runs locally via <code>docker compose up</code>).
+    </p>
+    <div class="obs-grid" id="obsGrid"></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+      <a href="/metrics" target="_blank" class="btn btn-ghost btn-sm">🔥 Gateway Raw /metrics</a>
+      <a id="obsWorkerMetricsLink" href="#" target="_blank" class="btn btn-ghost btn-sm">🧠 ML Worker Raw /metrics</a>
+    </div>
+  </div>
+</div>
+
 <!-- TOAST -->
 <div class="toast" id="toast">
   <div class="toast-title" id="toastTitle"></div>
@@ -668,7 +709,7 @@
 <footer>
   <div class="container">
     <p>Cloud-Native RAG Engine · INT378 · Abhay Jaiswal · Stack: Node.js + FastAPI + MongoDB + Redis + Prometheus + Grafana + K8s</p>
-    <p style="margin-top:6px;"><a href="http://localhost:3001" target="_blank">Grafana</a> · <a href="http://localhost:9090" target="_blank">Prometheus</a> · <a href="/metrics" target="_blank">Raw Metrics</a> · <a href="/health" target="_blank">Health</a></p>
+    <p style="margin-top:6px;"><a href="http://localhost:3001" target="_blank" id="footerGrafanaLink">Grafana</a> · <a href="http://localhost:9090" target="_blank" id="footerPromLink">Prometheus</a> · <a href="/metrics" target="_blank">Raw Metrics</a> · <a href="/health" target="_blank">Health</a></p>
   </div>
 </footer>
 
@@ -1064,9 +1105,79 @@ async function testEndpoint(method, path) {
 }
 
 // ═══════════════════════════════════════════════════════
+// ONLINE OBSERVABILITY MODAL
+// ═══════════════════════════════════════════════════════
+const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+function openObsModal(e) {
+  if (e) e.preventDefault();
+  document.getElementById('obsModal').classList.add('open');
+  loadObservability();
+}
+
+function closeObsModal() {
+  document.getElementById('obsModal').classList.remove('open');
+}
+
+async function loadObservability() {
+  const grid = document.getElementById('obsGrid');
+  grid.innerHTML = '<div style="color:var(--text-muted);font-size:12px;">⏳ Loading live Prometheus metrics...</div>';
+  try {
+    const r = await fetch('/api/observability');
+    const d = await r.json();
+    const gw = d.gateway || {};
+    const mw = d.ml_worker || {};
+    const workerLink = document.getElementById('obsWorkerMetricsLink');
+    if (workerLink && d.ml_worker_metrics_url) workerLink.href = d.ml_worker_metrics_url;
+
+    const rssMb = ((gw.process_resident_memory_bytes || 0) / (1024 * 1024)).toFixed(1);
+    const items = [
+      { label: 'Gateway HTTP Requests', val: gw.api_http_requests_total ?? 0, color: 'var(--accent-blue)' },
+      { label: 'Active Connections', val: gw.api_active_connections ?? 0, color: 'var(--accent-cyan)' },
+      { label: 'S3 Sim Uploads', val: gw.s3_uploads_total ?? 0, color: 'var(--accent-green)' },
+      { label: 'Gateway Memory (MB)', val: rssMb, color: 'var(--accent-purple)' },
+      { label: 'ML Queue Depth', val: mw.rag_worker_queue_depth ?? 0, color: 'var(--accent-orange)' },
+      { label: 'Embeddings Generated', val: mw.rag_embeddings_generated_total ?? 0, color: 'var(--accent-green)' },
+      { label: 'Chunks Stored', val: mw.rag_chunks_stored_total ?? 0, color: 'var(--accent-blue)' },
+      { label: 'ML Worker Status', val: d.ml_worker_up ? 'UP' : 'SLEEP', color: d.ml_worker_up ? 'var(--accent-green)' : 'var(--accent-orange)' },
+    ];
+    grid.innerHTML = items.map(i => `
+      <div class="obs-box">
+        <div class="obs-val" style="color:${i.color}">${i.val}</div>
+        <div class="obs-lbl">${i.label}</div>
+      </div>`).join('');
+  } catch (err) {
+    grid.innerHTML = `<div style="color:var(--accent-red);font-size:12px;">Failed to load metrics: ${err.message}</div>`;
+  }
+}
+
+function configureObservabilityLinks() {
+  if (isLocalHost) return;
+  const promIds = ['promLink', 'footerPromLink'];
+  promIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.href = '/metrics';
+  });
+  const grafIds = ['grafanaLink', 'spikeGrafanaLink', 'footerGrafanaLink'];
+  grafIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.href = '#observability';
+      el.removeAttribute('target');
+      el.addEventListener('click', openObsModal);
+    }
+  });
+  const gHeader = document.getElementById('grafanaLink');
+  if (gHeader) gHeader.textContent = 'Metrics 📊';
+  const pHeader = document.getElementById('promLink');
+  if (pHeader) pHeader.textContent = 'Prometheus /metrics 🔥';
+}
+
+// ═══════════════════════════════════════════════════════
 // INIT
 // ═══════════════════════════════════════════════════════
 window.addEventListener('load', () => {
+  configureObservabilityLinks();
   addLog('🚀 RAG Engine Dashboard loaded', 'success');
   addLog('📡 Connecting to backend services...', 'info');
   refreshStats();

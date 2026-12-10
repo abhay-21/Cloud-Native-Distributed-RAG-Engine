@@ -237,6 +237,39 @@ app.get("/metrics", async (req, res) => {
   res.end(await register.metrics());
 });
 
+// ── GET /api/observability (Live Prometheus metrics JSON) ─
+function parsePromText(text) {
+  const result = {};
+  for (const line of String(text || "").split("\n")) {
+    if (!line || line.startsWith("#")) continue;
+    const match = line.match(/^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)$/);
+    if (!match) continue;
+    const val = Number(match[3]);
+    if (Number.isFinite(val)) result[match[1]] = (result[match[1]] || 0) + val;
+  }
+  return result;
+}
+
+app.get("/api/observability", async (req, res) => {
+  const gwText = await register.metrics();
+  let workerText = "";
+  let workerOk = false;
+  try {
+    const r = await axios.get(`${ML_WORKER_URL}/metrics`, { timeout: ML_TIMEOUT_MS, responseType: "text" });
+    workerText = typeof r.data === "string" ? r.data : String(r.data || "");
+    workerOk = true;
+  } catch (_) {}
+
+  return res.json({
+    timestamp            : new Date().toISOString(),
+    gateway              : parsePromText(gwText),
+    ml_worker            : parsePromText(workerText),
+    ml_worker_up         : workerOk,
+    gateway_metrics_path : "/metrics",
+    ml_worker_metrics_url: `${ML_WORKER_URL}/metrics`,
+  });
+});
+
 // ── POST /api/ingest ──────────────────────────────────────
 app.post("/api/ingest", async (req, res) => {
   try {

@@ -3,6 +3,7 @@ services:
   - type: keyvalue
     name: rag-redis
     plan: free
+    ipAllowList: []
 
   # ── Python FastAPI ML Worker (768-dim embeddings & vector search) ────────
   - type: web

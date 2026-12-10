@@ -1,0 +1,52 @@
+services:
+  # ── Free Redis-compatible Key Value store (queue + metrics) ──────────────
+  - type: keyvalue
+    name: rag-redis
+    plan: free
+
+  # ── Python FastAPI ML Worker (768-dim embeddings & vector search) ────────
+  - type: web
+    name: rag-ml-worker
+    runtime: docker
+    dockerfilePath: ./ml-worker/Dockerfile
+    dockerContext: ./ml-worker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: USE_HF_MODEL
+        value: "false"
+      - key: WORKERS
+        value: "1"
+      - key: MONGO_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: rag-redis
+          property: connectionString
+
+  # ── Node.js API Gateway & Live Dashboard UI (public demo URL) ────────────
+  - type: web
+    name: rag-api-gateway
+    runtime: docker
+    dockerfilePath: ./api-gateway/Dockerfile
+    dockerContext: ./api-gateway
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_DB_NAME
+        value: rag_db
+      - key: MONGO_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: rag-redis
+          property: connectionString
+      - key: ML_WORKER_URL
+        fromService:
+          type: web
+          name: rag-ml-worker
+          envVarKey: RENDER_EXTERNAL_URL

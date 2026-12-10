@@ -19,8 +19,11 @@ const client   = require("prom-client");
 // ════════════════════════════════════════════════════════
 const PORT          = parseInt(process.env.PORT  || "3000", 10);
 const MONGO_URI     = process.env.MONGO_URI      || "mongodb://localhost:27017/rag_db";
+const MONGO_DB_NAME = process.env.MONGO_DB_NAME  || "rag_db";
 const REDIS_URL     = process.env.REDIS_URL      || "redis://localhost:6379";
-const ML_WORKER_URL = process.env.ML_WORKER_URL  || "http://localhost:8000";
+const rawWorkerUrl  = (process.env.ML_WORKER_URL || "http://localhost:8000").trim().replace(/\/+$/, "");
+const ML_WORKER_URL = /^https?:\/\//i.test(rawWorkerUrl) ? rawWorkerUrl : `https://${rawWorkerUrl}`;
+const ML_TIMEOUT_MS = parseInt(process.env.ML_WORKER_TIMEOUT_MS || "60000", 10);
 const QUEUE_NAME    = "rag_ingest_queue";
 
 // ════════════════════════════════════════════════════════
@@ -281,7 +284,7 @@ app.post("/api/ingest", async (req, res) => {
       const embedResp = await axios.post(
         `${ML_WORKER_URL}/embed`,
         { doc_id: doc._id.toString(), text, title, tags },
-        { timeout: 30000 }
+        { timeout: ML_TIMEOUT_MS }
       );
       embedResult = embedResp.data;
 
@@ -322,7 +325,7 @@ app.post("/api/query", async (req, res) => {
     const searchResp = await axios.post(
       `${ML_WORKER_URL}/search`,
       { query: question, top_k },
-      { timeout: 15000 }
+      { timeout: ML_TIMEOUT_MS }
     );
     const latency = Date.now() - t0;
 
@@ -361,7 +364,7 @@ app.get("/api/query/stream", async (req, res) => {
     const searchResp = await axios.post(
       `${ML_WORKER_URL}/search`,
       { query: question, top_k: 3 },
-      { timeout: 15000 }
+      { timeout: ML_TIMEOUT_MS }
     );
     const results = searchResp.data;
 
@@ -394,7 +397,7 @@ app.get("/api/query/stream", async (req, res) => {
 // ── GET /api/analytics ────────────────────────────────────
 app.get("/api/analytics", async (req, res) => {
   try {
-    const analyticsResp = await axios.get(`${ML_WORKER_URL}/analytics`, { timeout: 15000 });
+    const analyticsResp = await axios.get(`${ML_WORKER_URL}/analytics`, { timeout: ML_TIMEOUT_MS });
     const mlAnalytics   = analyticsResp.data;
 
     // MongoDB aggregation pipeline — live stats
@@ -599,8 +602,9 @@ function generateLocalAnswer(question, chunks) {
 // ════════════════════════════════════════════════════════
 async function bootstrap() {
   // Connect MongoDB
-  console.log("[Boot] Connecting to MongoDB:", MONGO_URI);
+  console.log("[Boot] Connecting to MongoDB (db:", MONGO_DB_NAME + ")");
   await mongoose.connect(MONGO_URI, {
+    dbName                  : MONGO_DB_NAME,
     serverSelectionTimeoutMS: 30000,
     connectTimeoutMS        : 30000,
   });
@@ -623,6 +627,9 @@ async function bootstrap() {
     console.log(`[Boot] Dashboard: http://localhost:${PORT}`);
     console.log(`[Boot] Health:    http://localhost:${PORT}/health`);
     console.log(`[Boot] Metrics:   http://localhost:${PORT}/metrics`);
+
+    // Wake ML Worker proactively (helps on Render free tier cold starts)
+    axios.get(`${ML_WORKER_URL}/health`, { timeout: ML_TIMEOUT_MS }).catch(() => {});
   });
 
   // Graceful shutdown

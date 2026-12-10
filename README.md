@@ -2,6 +2,10 @@
 ### Kubernetes Autoscaling · NoSQL Integration · Prometheus/Grafana Observability
 **Author: Abhay Jaiswal | INT378**
 
+> **🌐 Live Demo:** https://rag-api-gateway.onrender.com  
+> **🩺 Health Check:** https://rag-api-gateway.onrender.com/health  
+> *(Hosted on Render Free Tier + MongoDB Atlas M0 — initial load may take 30–60s if sleeping after 15 min of inactivity.)*
+
 ---
 
 ## 🏗️ Architecture Overview
